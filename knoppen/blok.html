@@ -15,12 +15,15 @@ function wefact() {
     return Promise.all([t.card('id'), api.getToken()]).then(function (r) {
       return fetch('https://api.trello.com/1/cards/' + r[0].id + '/actions?filter=commentCard&limit=300&fields=data,date&key=' + KEY + '&token=' + r[1]);
     }).then(function (res) { return res.ok ? res.json() : []; }).then(function (acties) {
-      var gezien = {}, links = [], rx = /\[([^\]]+)\]\((https:\/\/www\.mijnwefact\.nl\/(offertes|facturen)\/bekijken\/\d+)\)/g, m;
+      // 30-11 Richard: ook gewone links ("Offerte OFF2026… verstuurd …: https://…/bekijken/N", mailbot sinds 26-11 en PO-script)
+      var gezien = {}, links = [], rx = /(?:\[([^\]]+)\]\()?(https:\/\/www\.mijnwefact\.nl\/(offertes|facturen)\/bekijken\/\d+)/g, m;
       acties.forEach(function (a) {                      // nieuwste eerst
         var tx = (a.data && a.data.text) || '';
         while ((m = rx.exec(tx))) {
           if (gezien[m[2]] || getoond[m[2]]) continue; gezien[m[2]] = 1;
-          links.push({code: m[1].replace(/\*/g, ''), url: m[2], soort: m[3]});
+          var code = m[1], voor = tx.slice(0, m.index).match(/(OFF\d{6,}|SOL\s?\d{6,})(?![\s\S]*(OFF\d{6,}|SOL\s?\d{6,}))/i);
+          if (!code) code = voor ? voor[1] : (m[3] === 'offertes' ? 'offerte' : 'factuur');
+          links.push({code: code.replace(/\*/g, ''), url: m[2], soort: m[3]});
         }
       });
       if (!links.length) return;
