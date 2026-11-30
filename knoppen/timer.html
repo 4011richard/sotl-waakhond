@@ -1,0 +1,99 @@
+<!doctype html><html><head><meta charset="utf-8"><script src="https://p.trellocdn.com/power-up.min.js"></script>
+<style>body{margin:0;font:14px -apple-system,Segoe UI,sans-serif;color:#172b4d}#r{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:2px 2px 6px}
+button{border:0;border-radius:4px;padding:7px 14px;font:inherit;font-weight:600;cursor:pointer}
+#start{background:#1f845a;color:#fff}#stop{background:#c9372c;color:#fff}#geef{background:#0c66e4;color:#fff}
+button:disabled{opacity:.5;cursor:wait}.k{color:#44546f}.loopt{color:#c9372c;font-weight:600}#fout{color:#c9372c}</style></head>
+<body><div id="r"></div><div id="fout"></div><script>
+// 30-11-2026 Richard: timer op kaarten (test The Studio). Elke start/stop = reactie op de kaart (tijd van Trello).
+// De server (timer.py) houdt het grootboek bij en zet de samenvatting op de echte kaart.
+var KEY = '13c067c4356eab18d17886a318679347';
+var t = window.TrelloPowerUp.iframe({appKey: KEY, appName: 'SOOTLE knoppen'});
+var api = t.getRestApi(), IK = null, BEZIG = false;
+var START = /^\s*⏱️?\s*start\b/i, STOP = /^\s*⏹️?\s*stop\b/i, STOP_OM = /#stop\s+(\d{1,2})[:.u](\d{2})/i,
+    CORR = /#tijd\s*([+-])\s*(\d+)\s*u\s*(\d{1,2})?/i;
+function $(i) { return document.getElementById(i); }
+function duur(m) { m = Math.round(m); var s = m < 0 ? '-' : ''; m = Math.abs(m); return s + Math.floor(m / 60) + 'u' + ('0' + m % 60).slice(-2); }
+function uur(d) { return d.toLocaleTimeString('nl-BE', {hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Brussels'}); }
+
+// reacties (oudste eerst) -> {open: {wie: {naam, start}}, tot: {naam: min}}
+function bereken(acties) {
+  var open = {}, tot = {};
+  acties.slice().reverse().forEach(function (a) {
+    var tx = ((a.data && a.data.text) || '').replace(/\\#/g, '#'), wie = a.idMemberCreator,
+        naam = (a.memberCreator && a.memberCreator.fullName) || '?', d = new Date(a.date), o;
+    if (START.test(tx)) { if (!open[wie]) open[wie] = {naam: naam, start: d}; return; }
+    var m = STOP_OM.exec(tx);
+    if (m && open[wie]) {
+      o = open[wie]; var e = new Date(o.start); e.setHours(+m[1], +m[2], 0, 0);
+      if (e <= o.start) e = new Date(e.getTime() + 864e5); if (e > d) e = d;
+      tot[naam] = (tot[naam] || 0) + (e - o.start) / 6e4; delete open[wie]; return;
+    }
+    if (STOP.test(tx) && open[wie]) { o = open[wie]; tot[naam] = (tot[naam] || 0) + (d - o.start) / 6e4; delete open[wie]; return; }
+    // server stopte automatisch (start op andere kaart): "⏱️ <naam> · ... (automatisch gestopt ...)"
+    if (/^⏱️ /.test(tx) && /automatisch gestopt/.test(tx)) {
+      Object.keys(open).forEach(function (w) {
+        if (tx.indexOf('⏱️ ' + open[w].naam + ' ·') === 0) { o = open[w]; tot[o.naam] = (tot[o.naam] || 0) + (d - o.start) / 6e4; delete open[w]; }
+      });
+      return;
+    }
+    m = CORR.exec(tx);
+    if (m) tot[naam] = (tot[naam] || 0) + (+m[2] * 60 + +(m[3] || 0)) * (m[1] === '+' ? 1 : -1);
+  });
+  return {open: open, tot: tot};
+}
+
+function teken(acties) {
+  var s = bereken(acties), r = $('r'), nu = new Date(), html = '', som = 0, mijn = s.open[IK];
+  Object.keys(s.tot).forEach(function (n) { som += s.tot[n]; });
+  Object.keys(s.open).forEach(function (w) { som += (nu - s.open[w].start) / 6e4; });
+  r.innerHTML = '';
+  var b = document.createElement('button');
+  if (mijn) { b.id = 'stop'; b.textContent = '⏹️ Stop  (' + duur((nu - mijn.start) / 6e4) + ')'; b.onclick = function () { zeg('⏹️ stop'); }; }
+  else { b.id = 'start'; b.textContent = '⏱️ Start timer'; b.onclick = function () { zeg('⏱️ start'); }; }
+  b.disabled = BEZIG; r.appendChild(b);
+  Object.keys(s.open).forEach(function (w) {
+    html += '<span class="loopt">⏱️ ' + s.open[w].naam + ' sinds ' + uur(s.open[w].start) + '</span> ';
+  });
+  html += '<span class="k">Totaal kaart: <b>' + duur(som) + '</b>' +
+          Object.keys(s.tot).map(function (n) { return ' · ' + n + ' ' + duur(s.tot[n]); }).join('') + '</span>';
+  var sp = document.createElement('span'); sp.innerHTML = html; r.appendChild(sp);
+  t.sizeTo(document.body);
+}
+
+function laad() {
+  return Promise.all([t.card('id'), api.getToken()]).then(function (r) {
+    return fetch('https://api.trello.com/1/cards/' + r[0].id + '/actions?filter=commentCard&limit=1000&fields=data,date,idMemberCreator' +
+                 '&memberCreator=true&memberCreator_fields=fullName&key=' + KEY + '&token=' + r[1]);
+  }).then(function (res) { if (!res.ok) throw new Error('Trello antwoordt ' + res.status); return res.json(); })
+    .then(function (a) { $('fout').textContent = ''; teken(a); })
+    .catch(function (e) { $('fout').textContent = 'Timer kan de reacties niet lezen: ' + e.message; t.sizeTo(document.body); });
+}
+
+function zeg(tekst) {
+  BEZIG = true; laad();
+  Promise.all([t.card('id'), api.getToken()]).then(function (r) {
+    return fetch('https://api.trello.com/1/cards/' + r[0].id + '/actions/comments?key=' + KEY + '&token=' + r[1] +
+                 '&text=' + encodeURIComponent(tekst), {method: 'POST'});
+  }).then(function (res) {
+    if (!res.ok) throw new Error('Trello antwoordt ' + res.status + ' — NIET opgeslagen, probeer opnieuw');
+  }).catch(function (e) { $('fout').textContent = '⚠️ ' + e.message; })
+    .then(function () { BEZIG = false; return laad(); });
+}
+
+api.isAuthorized().then(function (ja) {
+  if (!ja) {
+    $('r').innerHTML = '<button id="geef">⏱️ Timer: eenmalig toestemming geven</button>';
+    $('geef').onclick = function () {
+      api.authorize({scope: 'read,write', expiration: 'never'}).then(start);
+    };
+    t.sizeTo(document.body);
+    return;
+  }
+  start();
+});
+function start() {
+  t.member('id').then(function (m) { IK = m.id; return laad(); }).then(function () {
+    setInterval(function () { if (!document.hidden && !BEZIG) laad(); }, 20000);
+  });
+}
+</script></body></html>
