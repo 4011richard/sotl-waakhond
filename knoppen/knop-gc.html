@@ -1,0 +1,61 @@
+<!doctype html><html><head><meta charset="utf-8"><script src="https://p.trellocdn.com/power-up.min.js"></script>
+<style>body{font:14px -apple-system,Segoe UI,sans-serif;margin:8px;color:#172b4d}textarea,select,input{width:100%;box-sizing:border-box;
+font:inherit;padding:6px;margin:4px 0 8px;border:1px solid #c1c7d0;border-radius:4px}textarea{height:110px}
+button{background:#0c66e4;color:#fff;border:0;border-radius:4px;padding:8px 12px;font:inherit;cursor:pointer;width:100%}
+button.grijs{background:#dfe1e6;color:#172b4d}.klein{font-size:12px;color:#626f86}#fout{color:#c9372c}</style></head><body>
+<div id="toestemming" style="display:none"><p>Eén keer toestemming geven, zodat de knop de kaart op <b>jouw naam</b> kan aanpassen.</p>
+<button id="geef">Toestemming geven</button></div>
+<form id="f" style="display:none">
+<p>Deze Com-kaart is <b>geen communicatie maar een opdracht</b>.</p>
+<p class="klein">Meteen: "Com#" wordt "#" (zelfde nummer), het label Com gaat eraf en de kaart gaat bovenaan in The Gate / Binnenkomend.
+Mails in hetzelfde gesprek blijven op deze kaart komen.</p>
+<p>Nieuwe titel: <b id="voorbeeld"></b></p>
+<p id="fout"></p>
+<button type="submit" id="ok">🔀 Maak er een opdracht van</button></form>
+<script>
+// 03-12-2026 Richard: knop 🔀 Geen Com-kaart — rechtstreeks in Trello (geen mailbot, geen wachttijd).
+// De Com-lijst van de mailbot wordt gelijkgezet door /opt/sotl-mailbot/comlijst.py (vlak voor elke mailbot-ronde).
+var KEY = '13c067c4356eab18d17886a318679347', BINNENKOMEND = '6abe3d8177fd7dfa69eedd94', GATE = '6928672a33d96bdfb3fbb181';
+var t = window.TrelloPowerUp.iframe({appKey: KEY, appName: 'SOOTLE knoppen'});
+var api = t.getRestApi();
+var RX = /^\s*com\s*#\s*(\d+)\s*(?:\/\s*)?([\s\S]*)$/i;
+function $(i) { return document.getElementById(i); }
+function nieuweNaam(naam) {
+  var r = RX.exec(naam || ''); if (!r) return null;
+  var rest = r[2].trim(); return '#' + r[1] + (rest ? ' / ' + rest : '');
+}
+function toon() {
+  return t.card('name').then(function (c) {
+    var n = nieuweNaam(c.name);
+    $('voorbeeld').textContent = n || '(dit is geen Com#-kaart)';
+    if (!n) $('ok').disabled = true;
+    t.sizeTo(document.body);
+  });
+}
+api.isAuthorized().then(function (ja) { $(ja ? 'f' : 'toestemming').style.display = 'block'; toon(); t.sizeTo(document.body); });
+$('geef').onclick = function () {
+  api.authorize({scope: 'read,write', expiration: 'never'}).then(function () {
+    $('toestemming').style.display = 'none'; $('f').style.display = 'block'; toon(); });
+};
+$('f').onsubmit = function (e) {
+  e.preventDefault();
+  $('ok').disabled = true;
+  var tok, kaart;
+  Promise.all([t.card('id', 'name', 'labels'), t.board('id'), api.getToken()]).then(function (r) {
+    kaart = r[0]; tok = r[2];
+    if (r[1].id !== GATE) throw new Error('enkel op The Gate');
+    var naam = nieuweNaam(kaart.name);
+    if (!naam) throw new Error('dit is geen Com#-kaart');
+    var u = 'https://api.trello.com/1/cards/' + kaart.id + '?key=' + KEY + '&token=' + tok +
+            '&name=' + encodeURIComponent(naam) + '&idList=' + BINNENKOMEND + '&pos=top';
+    return fetch(u, {method: 'PUT'});
+  }).then(function (res) {
+    if (!res.ok) throw new Error('Trello antwoordt ' + res.status);
+    var com = (kaart.labels || []).filter(function (l) { return (l.name || '').trim().toLowerCase() === 'com'; });
+    return Promise.all(com.map(function (l) {   // mislukt dit, dan haalt comlijst.py het label binnen de minuut weg
+      return fetch('https://api.trello.com/1/cards/' + kaart.id + '/idLabels/' + l.id + '?key=' + KEY + '&token=' + tok, {method: 'DELETE'});
+    }));
+  }).then(function () { return t.closePopup(); })
+  .catch(function (err) { $('ok').disabled = false; $('fout').textContent = 'Niet gelukt: ' + err.message; t.sizeTo(document.body); });
+};
+</script></body></html>
